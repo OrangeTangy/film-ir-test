@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live sensor readings</title>
+<style>
+  :root {
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --hairline: #e6e6e6;
+    --axis: #999999;
+    --series-1: #257de0;
+    --band: rgba(244, 114, 48, 0.10);
+    --band-edge: #f47230;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --button: #191919;
+    --button-text: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --hairline: #2c2c2c;
+      --axis: #5c5c5c;
+      --series-1: #338ced;
+      --band: rgba(231, 102, 36, 0.14);
+      --band-edge: #e76624;
+      --button: #efefef;
+      --button-text: #191919;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-secondary);
+          background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 999px; padding: 3px 11px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); }
+  .pill[data-s="live"] .dot { background: var(--good); }
+  .pill[data-s="connecting"] .dot { background: var(--warning); }
+  .pill[data-s="disconnected"] .dot { background: var(--critical); }
+  .msg { color: var(--critical); font-size: 14px; }
+  .card { background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 12px; padding: 18px 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
+  .tile .label { font-size: 13px; color: var(--text-secondary); }
+  .tile .value { font-size: 40px; font-weight: 650; letter-spacing: -0.5px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .tile .value small { font-size: 20px; font-weight: 500; color: var(--text-secondary); }
+  .tile .sub { font-size: 13px; color: var(--text-secondary); min-height: 19px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; gap: 6px; margin: 4px 0 10px; align-items: center; flex-wrap: wrap; }
+  .controls .title { font-weight: 600; margin-right: auto; }
+  .seg { display: inline-flex; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+  .seg button { border: 0; background: none; color: var(--text-secondary); padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); font-weight: 600; }
+  .chart-wrap { position: relative; }
+  svg { display: block; width: 100%; height: 340px; }
+  svg text { fill: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--hairline);
+         border-radius: 8px; padding: 7px 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+         white-space: nowrap; display: none; font-variant-numeric: tabular-nums; }
+  .tip strong { font-size: 15px; }
+  .tip .key { display: inline-block; width: 12px; height: 2px; background: var(--series-1); vertical-align: middle; margin-right: 6px; }
+  .tip .t { color: var(--text-secondary); }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; margin-right: 6px; vertical-align: middle; }
+  .legend .l-temp::before { height: 2px; background: var(--series-1); }
+  .legend .l-trial::before { height: 10px; background: var(--band); border-left: 2px solid var(--band-edge); }
+  .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 14px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+  label { display: flex; flex-direction: column; font-size: 13px; color: var(--text-secondary); gap: 4px; }
+  input { font: inherit; padding: 7px 10px; border: 1px solid var(--axis); border-radius: 8px;
+          background: var(--surface-1); color: var(--text-primary); width: 140px; }
+  input[type=number] { width: 90px; }
+  .btn { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 0; cursor: pointer;
+         background: var(--button); color: var(--button-text); }
+  .btn.stop { background: var(--critical); color: #fff; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .bar { height: 6px; background: var(--hairline); border-radius: 3px; margin: 14px 0 8px; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: var(--band-edge); border-radius: 3px; transition: width .4s; }
+  .note { font-size: 14px; color: var(--text-secondary); margin: 0; font-variant-numeric: tabular-nums; }
+  .note strong { color: var(--text-primary); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-weight: 500; color: var(--text-secondary); border-bottom: 1px solid var(--hairline); padding: 4px 0; }
+  td { padding: 4px 0; border-bottom: 1px solid var(--hairline); }
+  th:last-child, td:last-child { text-align: right; }
+  .tx-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .tx-head h2 { margin: 0; }
+  label.inline { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+  label.inline select { max-width: 100%; min-width: 0; }
+  select { font: inherit; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+  .tx-rows { margin: 14px 0 6px; }
+  .tx-row { display: grid; grid-template-columns: 1.4fr 1fr auto auto; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
+  .tx-row .name { font-weight: 600; }
+  .tx-row .hint { font-size: 13px; color: var(--text-secondary); }
+  .tx-row .val { font-variant-numeric: tabular-nums; }
+  .tx-row .val small { color: var(--text-secondary); }
+  .btn.ghost { background: none; color: var(--text-primary); border: 1px solid var(--axis); font-weight: 500; padding: 6px 12px; }
+  .btn.small { padding: 6px 12px; font-size: 14px; }
+  .x { border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 18px; padding: 0 4px; }
+  .tx-warn { color: var(--critical); font-size: 14px; margin: 8px 0; }
+  .tx-warn:empty { display: none; }
+  .tx-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0; }
+  .res { border: 1px solid var(--hairline); border-radius: 10px; padding: 12px 14px; }
+  .res .label { font-size: 13px; color: var(--text-secondary); }
+  .res .big { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .res .big small { font-size: 15px; font-weight: 500; color: var(--text-secondary); }
+  .res .sub { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .res.empty .big { color: var(--text-secondary); }
+  .slide { background: var(--surface-0); border-radius: 10px; padding: 12px 14px; }
+  .slide .label { font-size: 13px; color: var(--text-secondary); }
+  .slide-text { font-size: 17px; margin: 4px 0 10px; }
+  .tx-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  @media (max-width: 760px) { .tx-row { grid-template-columns: 1fr auto auto; } .tx-row .val { grid-column: 1 / -1; } }
+  @media (max-width: 760px) { .tiles, .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="h1">Live sensor readings</h1>
+    <span class="pill" id="pill" data-s="connecting"><span class="dot"></span><span id="status">Connecting to ESP32…</span></span>
+    <span class="msg" id="msg"></span>
+  </header>
+
+  <section class="tiles">
+    <div class="card tile">
+      <div class="label" id="nowLabel">Reading now</div>
+      <div class="value" id="now">--<small class="u"></small></div>
+      <div class="sub" id="nowF"></div>
+    </div>
+    <div class="card tile">
+      <div class="label">Change over last 60 s</div>
+      <div class="value" id="drift">--<small class="u"></small></div>
+      <div class="sub" id="driftNote"></div>
+    </div>
+    <div class="card tile">
+      <div class="label" id="riseLabel">Change in this trial</div>
+      <div class="value" id="rise">--<small class="u"></small></div>
+      <div class="sub" id="riseNote">No trial running</div>
+    </div>
+  </section>
+
+  <div class="controls">
+    <span class="title" id="chartTitle"></span>
+    <div class="seg" id="range" role="group" aria-label="Time range">
+      <button data-s="60">1 min</button>
+      <button data-s="180" aria-pressed="true">3 min</button>
+      <button data-s="600">10 min</button>
+      <button data-s="0">All</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="chart-wrap">
+      <svg id="chart" role="img" aria-label="Sensor reading over time"></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div class="legend"><span class="l-temp" id="legendName">Reading</span><span class="l-trial">Trial recording</span></div>
+  </div>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Record a trial</h2>
+      <form id="trialForm">
+        <label>Trial name <input id="tname" value="tinted" required maxlength="40"></label>
+        <label>Seconds <input id="tdur" type="number" value="180" min="5" max="3600"></label>
+        <button class="btn" id="startBtn" type="submit">Start trial</button>
+        <button class="btn stop" id="stopBtn" type="button" hidden>Stop early</button>
+      </form>
+      <div class="bar"><div id="progress"></div></div>
+      <p class="note" id="trialNote">Saves a CSV in the film_heat_test folder, same as log_trial.py.</p>
+    </div>
+    <div class="card">
+      <h2>Latest readings</h2>
+      <table>
+        <thead><tr><th>Time</th><th id="colName">Reading</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="txCard" style="margin-top:14px">
+    <div class="tx-head">
+      <h2>IR transmission</h2>
+      <label class="inline">Light source
+        <select id="txSource">
+          <option value="led">880 nm IR LED</option>
+          <option value="sun">Sunlight (near-IR, ~700–1100 nm)</option>
+        </select>
+      </label>
+    </div>
+    <p class="note">Set up each condition, wait until the graph is flat, then press <strong>Capture</strong>. It averages the next 5 readings. Capture <strong>Dark</strong> first (source off or sensor covered), then the others.</p>
+    <div class="tx-rows" id="txRows"></div>
+    <div id="txWarn" class="tx-warn"></div>
+    <div class="tx-results" id="txResults"></div>
+    <div class="slide" id="txSlideWrap">
+      <div class="label">For the slide</div>
+      <div id="txSlide" class="slide-text"></div>
+      <div class="tx-actions">
+        <button class="btn ghost" id="txCopy" type="button">Copy sentence</button>
+        <button class="btn ghost" id="txCsv" type="button">Download CSV</button>
+        <button class="btn ghost" id="txReset" type="button">Clear all captures</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+let readings = [];          // {seq, t, temp}
+let lastSeq = 0;
+let rangeS = 180;
+let state = null;
+let hoverX = null;
+const trialSpans = [];      // {start, end} in unix seconds, for shading
+
+// Per-sensor wording and number formats. The server says which sensor it runs.
+const META = {
+  temp: { h1: "Live temperature", now: "Temperature now", unit: "°C", dec: 2, chart: "Temperature (°C)",
+          legend: "Temperature", col: "Temp (°C)", change: "Rise in this trial", steady: 0.1, minHalf: 0.5 },
+  ir: { h1: "Live IR signal", now: "IR signal now", unit: "mV", dec: 0, chart: "IR signal (mV, higher = more IR)",
+        legend: "IR signal", col: "IR (mV)", change: "Change in this trial", steady: 20, minHalf: 50,
+        max: 3050 },  // roughly where the QSD123 + 1k + ESP32 reading tops out
+};
+let M = META.ir;
+function applyMeta(sensor) {
+  M = META[sensor] || META.ir;
+  document.title = M.h1;
+  $("h1").textContent = M.h1;
+  $("nowLabel").textContent = M.now;
+  $("riseLabel").textContent = M.change;
+  $("chartTitle").textContent = M.chart;
+  $("legendName").textContent = M.legend;
+  $("colName").textContent = M.col;
+  $("txCard").hidden = M !== META.ir;
+  for (const u of document.querySelectorAll("small.u")) u.textContent = " " + M.unit;
+}
+const fmtClock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const fmtSigned = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(M.dec);
+const fmtMMSS = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+function setValue(id, text) {
+  const el = $(id);
+  el.firstChild.nodeValue = text;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state?after=" + lastSeq, { cache: "no-store" });
+    state = await r.json();
+    if (state.sensor && META[state.sensor] !== M) applyMeta(state.sensor);
+    for (const p of state.readings) { readings.push(p); lastSeq = p.seq; }
+    if (readings.length > 3600) readings = readings.slice(-3600);
+    update();
+  } catch (e) {
+    $("pill").dataset.s = "disconnected";
+    $("status").textContent = "Page lost the server: is live_view.py still running?";
+  }
+  setTimeout(poll, 1000);
+}
+
+function update() {
+  const s = state;
+  const labels = { live: "Live", connecting: "Connecting to ESP32…", disconnected: "Disconnected", starting: "Starting…" };
+  $("pill").dataset.s = s.status;
+  $("status").textContent = labels[s.status] || s.status;
+  $("msg").textContent = s.message || "";
+
+  const last = readings[readings.length - 1];
+  if (last) {
+    setValue("now", last.temp.toFixed(M.dec));
+    if (M.max) {
+      const pct = Math.round((last.temp / M.max) * 100);
+      const n = noise(10);
+      $("nowF").textContent = pct >= 97 ? "Maxed out: move the lamp back or use a smaller resistor"
+        : pct + "% of max" + (n === null ? "" : " · noise ±" + n.toFixed(M.dec) + " " + M.unit + " (last 10 s)");
+    } else {
+      $("nowF").textContent = (last.temp * 9 / 5 + 32).toFixed(1) + " °F · at " + fmtClock(last.t);
+    }
+    const ago = readings.find((p) => p.t >= last.t - 60);
+    if (ago && last.t - ago.t >= 20) {
+      const d = last.temp - ago.temp;
+      setValue("drift", fmtSigned(d));
+      $("driftNote").textContent = Math.abs(d) < M.steady ? "Steady: good time to start a trial" : (d > 0 ? "Rising" : "Falling") + ": wait for it to settle before a trial";
+    } else {
+      setValue("drift", "--");
+      $("driftNote").textContent = "Collecting a minute of data…";
+    }
+  }
+
+  // trial
+  const tr = s.trial;
+  if (tr) {
+    const el = s.now - tr.start_time;
+    let span = trialSpans.find((x) => x.start === tr.start_time);
+    if (!span) { span = { start: tr.start_time, end: null }; trialSpans.push(span); }
+    setValue("rise", fmtSigned(tr.rise));
+    $("riseNote").textContent = `“${tr.name}” · ${fmtMMSS(el)} of ${fmtMMSS(tr.duration)} · started at ${tr.start_temp.toFixed(M.dec)} ${M.unit}`;
+    $("progress").style.width = Math.min(100, (el / tr.duration) * 100) + "%";
+    $("trialNote").textContent = `Recording “${tr.name}”: ${fmtMMSS(tr.duration - el)} left · ${tr.rows} readings saved`;
+    $("startBtn").hidden = true; $("stopBtn").hidden = false;
+    $("tname").disabled = $("tdur").disabled = true;
+  } else {
+    for (const sp of trialSpans) if (sp.end === null) sp.end = last ? last.t : s.now;
+    $("startBtn").hidden = false; $("stopBtn").hidden = true;
+    $("tname").disabled = $("tdur").disabled = false;
+    $("startBtn").disabled = !last;
+    const lt = s.last_trial;
+    if (lt) {
+      $("progress").style.width = "100%";
+      if (lt.file) {
+        setValue("rise", fmtSigned(lt.rise));
+        $("riseNote").textContent = `Final change for “${lt.name}”` + (lt.stopped_early ? " (stopped early)" : "");
+        const note = $("trialNote");
+        note.textContent = "";
+        note.append("Saved ");
+        const b = document.createElement("strong"); b.textContent = lt.file; note.append(b);
+        note.append(` · ${lt.rows} readings · final change ${fmtSigned(lt.rise)} ${M.unit}`);
+      } else {
+        $("trialNote").textContent = "Trial stopped before any readings, so nothing was saved.";
+      }
+    }
+  }
+
+  checkPending();
+  renderTx();
+
+  // latest readings table
+  const tb = $("rows");
+  tb.textContent = "";
+  for (const p of readings.slice(-8).reverse()) {
+    const tr2 = document.createElement("tr");
+    const a = document.createElement("td"); a.textContent = fmtClock(p.t);
+    const b = document.createElement("td"); b.textContent = p.temp.toFixed(M.dec);
+    tr2.append(a, b); tb.append(tr2);
+  }
+  draw();
+}
+
+// Spread of the last `secs` readings (standard deviation), or null if too few.
+function noise(secs) {
+  if (!readings.length) return null;
+  const tEnd = readings[readings.length - 1].t;
+  const v = readings.filter((p) => p.t > tEnd - secs).map((p) => p.temp);
+  if (v.length < 5) return null;
+  const mu = v.reduce((a, b) => a + b, 0) / v.length;
+  return Math.sqrt(v.reduce((a, b) => a + (b - mu) ** 2, 0) / v.length);
+}
+
+function niceStep(span, target) {
+  const raw = span / target, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
+  return 10 * mag;
+}
+
+function draw() {
+  const svg = $("chart");
+  const W = svg.clientWidth, H = svg.clientHeight;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.textContent = "";
+  const m = { l: 52, r: 16, t: 12, b: 28 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const now = readings.length ? readings[readings.length - 1].t : Date.now() / 1000;
+  const x0 = rangeS ? now - rangeS : (readings.length ? readings[0].t : now - 60);
+  const x1 = Math.max(now, x0 + 10);
+  const pts = readings.filter((p) => p.t >= x0);
+  const add = (tag, attrs, parent = svg) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.append(e); return e; };
+
+  let lo = Math.min(...pts.map((p) => p.temp)), hi = Math.max(...pts.map((p) => p.temp));
+  if (!pts.length) { lo = 0; hi = M.max || 30; }
+  const mid = (lo + hi) / 2, half = Math.max((hi - lo) / 2 * 1.15, M.minHalf);
+  lo = mid - half; hi = mid + half;
+  const step = niceStep(hi - lo, 5);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const X = (t) => m.l + ((t - x0) / (x1 - x0)) * iw;
+  const Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+
+  // trial shading
+  for (const sp of trialSpans) {
+    const a = Math.max(sp.start, x0), b = Math.min(sp.end ?? now, x1);
+    if (b <= a) continue;
+    add("rect", { x: X(a), y: m.t, width: X(b) - X(a), height: ih, fill: "var(--band)" });
+    if (sp.start >= x0) add("line", { x1: X(sp.start), x2: X(sp.start), y1: m.t, y2: m.t + ih, stroke: "var(--band-edge)", "stroke-width": 1.5 });
+  }
+  // y grid + labels
+  const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    add("line", { x1: m.l, x2: m.l + iw, y1: Y(v), y2: Y(v), stroke: "var(--hairline)" });
+    add("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end" }).textContent = v.toFixed(dec);
+  }
+  // x labels
+  // whole-second steps that look natural on a clock: 5 s, 10 s, 15 s, 30 s, 1 min, 2 min, 5 min...
+  const steps = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  const want = (x1 - x0) / Math.max(2, Math.floor(iw / 95));
+  const xs = steps.find((s) => s >= want) || 3600;
+  for (let t = Math.ceil(x0 / xs) * xs; t <= x1; t += xs) {
+    const lbl = new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }).replace(/\s?[AP]M$/i, "");
+    add("text", { x: X(t), y: H - 8, "text-anchor": "middle" }).textContent = lbl;
+  }
+  add("line", { x1: m.l, x2: m.l + iw, y1: m.t + ih, y2: m.t + ih, stroke: "var(--axis)" });
+
+  if (pts.length > 1) {
+    const d = pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.temp).toFixed(1)).join("");
+    add("path", { d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  }
+  if (pts.length) {
+    const p = pts[pts.length - 1];
+    add("circle", { cx: X(p.t), cy: Y(p.temp), r: 4.5, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2 });
+  }
+
+  // crosshair + tooltip
+  const tip = $("tip");
+  if (hoverX !== null && pts.length) {
+    const t = x0 + ((hoverX - m.l) / iw) * (x1 - x0);
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    const cx = X(best.t);
+    add("line", { x1: cx, x2: cx, y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-dasharray": "3 3" });
+    add("circle", { cx, cy: Y(best.temp), r: 5, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2 });
+    tip.textContent = "";
+    const v = document.createElement("div");
+    const key = document.createElement("span"); key.className = "key";
+    const strong = document.createElement("strong"); strong.textContent = best.temp.toFixed(M.dec) + " " + M.unit;
+    v.append(key, strong);
+    const tt = document.createElement("div"); tt.className = "t"; tt.textContent = fmtClock(best.t);
+    tip.append(v, tt);
+    tip.style.display = "block";
+    const left = cx + 14 + tip.offsetWidth > W ? cx - 14 - tip.offsetWidth : cx + 14;
+    tip.style.left = left + "px";
+    tip.style.top = Math.max(0, Y(best.temp) - tip.offsetHeight - 10) + "px";
+  } else {
+    tip.style.display = "none";
+  }
+}
+
+$("chart").addEventListener("pointermove", (e) => { hoverX = e.offsetX; draw(); });
+$("chart").addEventListener("pointerleave", () => { hoverX = null; draw(); });
+window.addEventListener("resize", draw);
+
+for (const b of $("range").querySelectorAll("button")) {
+  b.addEventListener("click", () => {
+    for (const o of $("range").querySelectorAll("button")) o.setAttribute("aria-pressed", o === b);
+    rangeS = Number(b.dataset.s);
+    draw();
+  });
+}
+
+$("trialForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("startBtn").disabled = true;
+  const r = await fetch("/api/trial/start", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: $("tname").value, duration: Number($("tdur").value) }),
+  });
+  const j = await r.json();
+  if (j.error) $("trialNote").textContent = j.error;
+  $("startBtn").disabled = false;
+});
+$("stopBtn").addEventListener("click", () => fetch("/api/trial/stop", { method: "POST" }));
+
+// ---------- IR transmission calculator ----------
+// Each capture averages the next CAPTURE_N readings after the button is pressed,
+// so readings from before the film was put in place are never included.
+const CAPTURE_N = 5;
+const SLOTS = [
+  { id: "dark", name: "Dark", hint: "Light source off, or sensor fully covered" },
+  { id: "nofilm", name: "No film", hint: "Light source on, nothing in the way" },
+  { id: "ito", name: "ITO only", hint: "Uncoated ITO + plastic piece" },
+  { id: "cleared", name: "Cleared film", hint: "Prussian blue film, cleared (bleached)" },
+  { id: "tinted", name: "Tinted film", hint: "Prussian blue film, tinted (blue)" },
+];
+let tx = { source: "led", caps: {} };
+try { tx = Object.assign(tx, JSON.parse(localStorage.getItem("irTx") || "{}")); } catch (e) {}
+let pending = null; // { slot, afterSeq }
+const saveTx = () => localStorage.setItem("irTx", JSON.stringify(tx));
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function buildTxRows() {
+  const box = $("txRows");
+  box.textContent = "";
+  for (const sl of SLOTS) {
+    const row = el("div", "tx-row");
+    const nm = el("div");
+    nm.append(el("div", "name", sl.name), el("div", "hint", sl.hint));
+    const val = el("div", "val"); val.id = "val-" + sl.id;
+    const btn = el("button", "btn small", "Capture"); btn.type = "button"; btn.id = "cap-" + sl.id;
+    btn.addEventListener("click", () => {
+      if (!readings.length) return;
+      pending = { slot: sl.id, afterSeq: readings[readings.length - 1].seq };
+      renderTx();
+    });
+    const x = el("button", "x", "×"); x.type = "button"; x.title = "Clear this capture";
+    x.addEventListener("click", () => { delete tx.caps[sl.id]; saveTx(); renderTx(); });
+    row.append(nm, val, btn, x);
+    box.append(row);
+  }
+}
+
+function checkPending() {
+  if (!pending) return;
+  const got = readings.filter((p) => p.seq > pending.afterSeq);
+  if (got.length < CAPTURE_N) return;
+  const v = got.slice(0, CAPTURE_N).map((p) => p.temp);
+  const mean = v.reduce((a, b) => a + b, 0) / v.length;
+  const sd = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length);
+  tx.caps[pending.slot] = { mean, sd, n: v.length, t: got[CAPTURE_N - 1].t };
+  pending = null;
+  saveTx();
+}
+
+// (x - dark) / (ref - dark), with a simple error estimate from the readings' spread.
+function ratio(x, ref) {
+  const c = tx.caps, d = c.dark;
+  if (!d || !c[x] || !c[ref]) return null;
+  const a = c[x].mean - d.mean, b = c[ref].mean - d.mean;
+  if (b <= 0) return { bad: "reference is not above dark" };
+  const r = a / b;
+  const sa = Math.hypot(c[x].sd, d.sd), sb = Math.hypot(c[ref].sd, d.sd);
+  const err = Math.abs(r) * Math.hypot(a ? sa / a : 0, sb / b);
+  return { pct: r * 100, err: err * 100, a, b, x: c[x].mean, ref: c[ref].mean, dark: d.mean };
+}
+
+const pctStr = (v) => (Math.round(v * 10) / 10).toFixed(1);
+
+function resultCard(title, r, needs) {
+  const box = el("div", "res" + (r && !r.bad ? "" : " empty"));
+  box.append(el("div", "label", title));
+  if (!r) {
+    box.append(el("div", "big", "--"), el("div", "sub", "Capture: " + needs));
+  } else if (r.bad) {
+    box.append(el("div", "big", "--"), el("div", "sub", r.bad));
+  } else {
+    const big = el("div", "big", pctStr(r.pct));
+    big.append(el("small", null, "% transmitted"));
+    box.append(big);
+    box.append(el("div", "sub", "Blocked: " + pctStr(100 - r.pct) + "% · ±" + pctStr(r.err) + "%"));
+    box.append(el("div", "sub",
+      `(${Math.round(r.x)} − ${Math.round(r.dark)}) ÷ (${Math.round(r.ref)} − ${Math.round(r.dark)}) mV`));
+  }
+  return box;
+}
+
+function renderTx() {
+  $("txSource").value = tx.source;
+  for (const sl of SLOTS) {
+    const c = tx.caps[sl.id], val = $("val-" + sl.id), btn = $("cap-" + sl.id);
+    val.textContent = "";
+    if (pending && pending.slot === sl.id) {
+      const got = readings.filter((p) => p.seq > pending.afterSeq).length;
+      val.textContent = `Capturing… ${got}/${CAPTURE_N}`;
+    } else if (c) {
+      val.append(document.createTextNode(Math.round(c.mean) + " mV "));
+      val.append(el("small", null, "±" + c.sd.toFixed(1) + " · " + fmtClock(c.t)));
+    } else {
+      val.append(el("small", null, "not captured"));
+    }
+    btn.disabled = !!pending || !readings.length;
+    btn.textContent = c ? "Recapture" : "Capture";
+  }
+
+  // warnings
+  const warn = [];
+  for (const sl of SLOTS) {
+    const c = tx.caps[sl.id];
+    if (c && M.max && c.mean >= 0.97 * M.max) warn.push(`${sl.name} is maxed out (${Math.round(c.mean)} mV), so results using it aren't valid. Move the source back or use a smaller resistor, then recapture.`);
+  }
+  const d = tx.caps.dark;
+  for (const ref of ["nofilm", "cleared"]) {
+    const c = tx.caps[ref];
+    if (d && c && c.mean - d.mean < 100) warn.push(`${SLOTS.find((s) => s.id === ref).name} is only ${Math.round(c.mean - d.mean)} mV above dark: too little signal for a reliable percentage. Move the source closer or use a bigger resistor.`);
+  }
+  $("txWarn").textContent = warn.join(" ");
+
+  // results
+  const tint = ratio("tinted", "cleared");
+  const ito = ratio("ito", "nofilm");
+  const clr = ratio("cleared", "nofilm");
+  const tnt = ratio("tinted", "nofilm");
+  const res = $("txResults");
+  res.textContent = "";
+  res.append(
+    resultCard("Through the tint (tinted vs cleared)", tint, "Dark, Cleared film, Tinted film"),
+    resultCard("Through ITO + plastic (vs no film)", ito, "Dark, No film, ITO only"),
+    resultCard("Cleared film (vs no film)", clr, "Dark, No film, Cleared film"),
+    resultCard("Tinted film (vs no film)", tnt, "Dark, No film, Tinted film"),
+  );
+
+  // slide sentence
+  const what = tx.source === "sun" ? "Transmission of sunlight's near-infrared (~700–1100 nm)" : "Transmission at 880 nm (near-infrared)";
+  let sentence;
+  if (clr && !clr.bad && tnt && !tnt.bad) {
+    sentence = `${what}: cleared ${Math.round(clr.pct)}%, tinted ${Math.round(tnt.pct)}%.`;
+  } else if (tint && !tint.bad) {
+    sentence = `${what}: cleared 100%, tinted ${Math.round(tint.pct)}% (relative to the cleared film).`;
+  } else {
+    sentence = `${what}: cleared __%, tinted __%.`;
+  }
+  $("txSlide").textContent = sentence;
+}
+
+function txCsv() {
+  const rows = [["condition", "mean_mv", "sd_mv", "readings", "time"]];
+  for (const sl of SLOTS) {
+    const c = tx.caps[sl.id];
+    if (c) rows.push([sl.name, c.mean.toFixed(1), c.sd.toFixed(2), c.n, new Date(c.t * 1000).toISOString()]);
+  }
+  rows.push([]);
+  rows.push(["result", "transmitted_pct", "blocked_pct", "plus_minus_pct"]);
+  for (const [name, r] of [["tint (tinted vs cleared)", ratio("tinted", "cleared")], ["ITO + plastic (vs no film)", ratio("ito", "nofilm")],
+                           ["cleared film (vs no film)", ratio("cleared", "nofilm")], ["tinted film (vs no film)", ratio("tinted", "nofilm")]]) {
+    if (r && !r.bad) rows.push([name, pctStr(r.pct), pctStr(100 - r.pct), pctStr(r.err)]);
+  }
+  rows.push([]);
+  rows.push(["source", tx.source === "sun" ? "sunlight" : "880 nm IR LED"]);
+  const blob = new Blob([rows.map((r) => r.join(",")).join("\n") + "\n"], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "ir_transmission_" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+$("txSource").addEventListener("change", (e) => { tx.source = e.target.value; saveTx(); renderTx(); });
+$("txCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("txSlide").textContent); $("txCopy").textContent = "Copied"; }
+  catch (e) { $("txCopy").textContent = "Select the text to copy"; }
+  setTimeout(() => ($("txCopy").textContent = "Copy sentence"), 1500);
+});
+$("txCsv").addEventListener("click", txCsv);
+$("txReset").addEventListener("click", () => {
+  if (!confirm("Clear all five captures?")) return;
+  tx.caps = {}; pending = null; saveTx(); renderTx();
+});
+buildTxRows();
+renderTx();
+
+applyMeta("ir");
+poll();
+</script>
+</body>
+</html>

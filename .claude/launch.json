@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "live-view",
+      "runtimeExecutable": "/Users/tanayanand/Documents/GitHub/film-ir-test/.venv/bin/python",
+      "runtimeArgs": ["/Users/tanayanand/Documents/GitHub/film-ir-test/live_view.py"],
+      "port": 8000
+    }
+  ]
+}
